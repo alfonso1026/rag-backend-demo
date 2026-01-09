@@ -1,0 +1,6 @@
+﻿Política de Incidentes Operativos:
+1) Registrar el incidente y clasificar severidad.
+2) Notificar al responsable de guardia.
+3) Ejecutar plan de mitigación.
+4) Documentar causa raíz y acciones.
+5) Cerrar con evidencia y aprobación.
