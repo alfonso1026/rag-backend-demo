@@ -44,7 +44,13 @@ class IngestRequest(BaseModel):
 @limiter.limit("30/minute")
 @app.post("/ask")
 def ask_route(request: Request, req: AskRequest):
-    results = search(req.question, min(req.top_k, 5))
+    try:
+        results = search(req.question, min(req.top_k, 5))
+    except FileNotFoundError:
+        # Auto-reindex en cold start / reinicio de instancia
+        rebuild_index()
+        results = search(req.question, min(req.top_k, 5))
+
     sources = sorted(list({r["source"] for r in results})) if results else []
 
     if not results:
