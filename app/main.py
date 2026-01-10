@@ -1,4 +1,9 @@
-from fastapi import FastAPI, HTTPException
+import os
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from .ingest import rebuild_index
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 from .rag import search
 from dotenv import load_dotenv
@@ -8,6 +13,9 @@ from .llm import has_openai_key, generate_answer
 load_dotenv()
 
 app = FastAPI(title="RAG Backend Demo", version="1.0")
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 @app.get("/health")
 def health():
@@ -17,8 +25,9 @@ class SearchRequest(BaseModel):
     query: str = Field(..., min_length=3, max_length=500)
     top_k: int = Field(default=4, ge=1, le=10)
 
+@limiter.limit("60/minute")
 @app.post("/search")
-def search_route(req: SearchRequest):
+def search_route(request: Request, req: SearchRequest):
     try:
         payload = {"results": search(req.query, req.top_k)}
         return JSONResponse(content=payload, media_type="application/json; charset=utf-8")
@@ -29,8 +38,12 @@ class AskRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=500)
     top_k: int = Field(default=2, ge=1, le=10)
 
+class IngestRequest(BaseModel):
+    token: str
+
+@limiter.limit("30/minute")
 @app.post("/ask")
-def ask_route(req: AskRequest):
+def ask_route(request: Request, req: AskRequest):
     results = search(req.question, min(req.top_k, 5))
     sources = sorted(list({r["source"] for r in results})) if results else []
 
@@ -50,9 +63,23 @@ def ask_route(req: AskRequest):
 
     try:
         answer = generate_answer(req.question, context)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Error llamando al LLM: {str(e)}")
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
     payload = {"answer": answer, "sources": sources}
     return JSONResponse(content=payload, media_type="application/json; charset=utf-8")
 
+@limiter.limit("5/minute")
+@app.post("/ingest")
+def ingest_route(request: Request, req: IngestRequest):
+    expected = os.getenv("INGEST_TOKEN")
+
+    if not expected or req.token != expected:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    try:
+        rebuild_index()
+        payload = {"status": "ok", "message": "Index rebuilt"}
+        return JSONResponse(content=payload, media_type="application/json; charset=utf-8")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Ingest failed: {str(e)}")

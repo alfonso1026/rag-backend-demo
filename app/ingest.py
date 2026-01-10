@@ -67,3 +67,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+def rebuild_index():
+    # Reutiliza el flujo actual
+    main()
